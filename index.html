@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>STICK VOLLEY</title>
+<link rel="icon" type="image/x-icon" href="favicon.ico">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="STICK VOLLEY">
+<meta property="og:description" content="棒人間バレーボール対決ゲーム">
+<meta property="og:image" content="og-image.png">
+<meta property="og:type" content="website">
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  background:#000; color:#fff;
+  font-family:'Courier New',monospace;
+  display:flex; flex-direction:column;
+  align-items:center; justify-content:center;
+  height:100vh; overflow:hidden; touch-action:none;
+}
+#wrap { display:flex; flex-direction:column; align-items:center; width:100%; }
+#hud  { width:100%; display:flex; justify-content:space-between; align-items:center; padding:4px 10px; font-size:clamp(11px,2vw,14px); }
+#scoreDisplay { font-size:clamp(16px,4vw,24px); font-weight:bold; letter-spacing:3px; }
+#touchDisplay { width:100%; display:flex; justify-content:space-between; padding:2px 10px; font-size:clamp(10px,1.8vw,12px); opacity:.7; }
+#playerTouch { color:#00e5ff; } #cpuTouch { color:#ff4444; }
+canvas { display:block; background:#000; border:1px solid #222; cursor:crosshair; }
+#canvasContainer { position:relative; width:100%; }
+#mobileControls { display:none; width:100%; padding:8px 10px; }
+#mobileControls.visible { display:flex; justify-content:space-between; align-items:center; }
+.btnGroup { display:flex; gap:8px; }
+.mBtn {
+  background:rgba(255,255,255,.12); border:1px solid rgba(255,255,255,.35);
+  color:#fff; font-size:clamp(16px,4vw,22px);
+  width:clamp(48px,12vw,64px); height:clamp(48px,12vw,64px);
+  border-radius:10px; cursor:pointer; user-select:none; -webkit-user-select:none;
+  display:flex; align-items:center; justify-content:center;
+}
+.mBtn.pressed { background:rgba(255,255,255,.4); }
+#overlay {
+  position:absolute; top:0; left:0; width:100%; height:100%;
+  background:rgba(0,0,0,.85);
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px;
+  pointer-events:none; z-index:10;
+}
+#overlay.hidden { display:none; }
+#overlayTitle { font-size:clamp(28px,7vw,56px); letter-spacing:4px; font-weight:bold; }
+#overlayMsg { font-size:clamp(12px,2.5vw,16px); opacity:.7; text-align:center; line-height:1.8; padding:0 20px; }
+#retryBtn {
+  pointer-events:all; background:transparent; border:1px solid #fff; color:#fff;
+  font-family:'Courier New',monospace; font-size:clamp(14px,2.5vw,18px);
+  letter-spacing:3px; padding:12px 32px; cursor:pointer; transition:background .2s;
+}
+#retryBtn:hover { background:rgba(255,255,255,.15); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">
+    <span style="color:#00e5ff">PLAYER</span>
+    <span id="scoreDisplay">0 - 0</span>
+    <span style="color:#ff4444">CPU</span>
+  </div>
+  <div id="touchDisplay">
+    <span id="playerTouch">P: 0 touch</span>
+    <span id="cpuTouch">CPU: 0 touch</span>
+  </div>
+  <div id="canvasContainer">
+    <canvas id="gameCanvas"></canvas>
+    <div id="overlay">
+      <div id="overlayTitle" style="color:#fff">STICK VOLLEY</div>
+      <div id="overlayMsg">
+        ← → : 移動　↑ : ジャンプ<br>
+        A : 左回転　S : 右回転<br>
+        腕を回してボールを打て！<br>
+        先に11点取ったら勝ち
+      </div>
+      <button id="retryBtn">START</button>
+    </div>
+  </div>
+  <div id="mobileControls">
+    <div class="btnGroup">
+      <button class="mBtn" id="btn-left">◀</button>
+      <button class="mBtn" id="btn-right">▶</button>
+      <button class="mBtn" id="btn-jump">▲</button>
+    </div>
+    <div class="btnGroup">
+      <button class="mBtn" id="btn-armL">↺</button>
+      <button class="mBtn" id="btn-armR">↻</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ======================
+// キャンバス
+// ======================
+const canvas = document.getElementById('gameCanvas');
+const ctx    = canvas.getContext('2d');
+
+let W, H, GROUND, NET_X, NET_H, NET_TOP;
+let gameRunning = false;
+
+function resizeCanvas() {
+  const isMobile = window.innerWidth < 600;
+  W = window.innerWidth;
+  H = isMobile ? window.innerHeight * 0.62 : window.innerHeight * 0.88;
+  canvas.width = W; canvas.height = H;
+  GROUND  = H - 20;
+  NET_X   = W / 2;
+  NET_H   = H * 0.28;   // ネット低め
+  NET_TOP = GROUND - NET_H;
+  if (isMobile) document.getElementById('mobileControls').classList.add('visible');
+}
+resizeCanvas();
+window.addEventListener('resize', () => { resizeCanvas(); if (gameRunning) resetAll(); });
+
+// ======================
+// 定数（小さめスケール）
+// ======================
+const GRAVITY        = 0.45;
+const JUMP_FORCE     = -14.3;
+const MOVE_SPEED     = 3.2;
+const ARM_ROTATE_SPD = 0.12;
+const ARM_LENGTH     = 36;   // 腕（小さめ）
+const BALL_RADIUS    = 7;    // ボール小さめ
+const SCALE          = 1.23; // キャラ全体のスケール係数
+
+// ======================
+// 入力
+// ======================
+const keys = {};
+document.addEventListener('keydown', e => { keys[e.code] = true; });
+document.addEventListener('keyup',   e => { keys[e.code] = false; });
+
+function mBtn(id, code) {
+  const b = document.getElementById(id); if (!b) return;
+  b.addEventListener('pointerdown',  e => { e.preventDefault(); keys[code]=true;  b.classList.add('pressed'); });
+  b.addEventListener('pointerup',    e => { e.preventDefault(); keys[code]=false; b.classList.remove('pressed'); });
+  b.addEventListener('pointerleave', e => { keys[code]=false; b.classList.remove('pressed'); });
+}
+mBtn('btn-left','ArrowLeft'); mBtn('btn-right','ArrowRight'); mBtn('btn-jump','ArrowUp');
+mBtn('btn-armL','KeyA');      mBtn('btn-armR','KeyS');
+
+// ======================
+// ゲーム状態
+// ======================
+let playerScore=0, cpuScore=0, playerTouches=0, cpuTouches=0;
+let ball, player, cpu;
+let rallyActive=false, lastScorer=null, rallyResetTimer=0;
+let ballPrevX=0;
+
+// ======================
+// オブジェクト生成
+// ======================
+function makePlayer(isP) {
+  return {
+    x: isP ? W*0.10 : W*0.90, y: GROUND,
+    vx:0, vy:0, onGround:true,
+    armAngle: isP ? -Math.PI/2 : Math.PI*1.5,
+    color: isP ? '#00e5ff' : '#ff4444',
+    isPlayer: isP, aiTimer:0,
+  };
+}
+
+function makeBall(serveLeft) {
+  return {
+    x:      serveLeft ? W*0.22 : W*0.78,
+    y:      GROUND - 20,
+    vx:     serveLeft ? 0.5 : -0.5,
+    vy:     -6,
+    radius: BALL_RADIUS,
+    invincible: 60, // トス直後60フレーム（約1秒）は当たり判定なし
+  };
+}
+
+function resetAll() {
+  player = makePlayer(true);
+  cpu    = makePlayer(false);
+  ball = null;
+  playerTouches = 0;
+  cpuTouches    = 0;
+  ballPrevX     = 0;
+  updateHUD();
+
+  // 0.8秒後にトス
+  setTimeout(() => {
+    if (!gameRunning || !rallyActive) return;
+    const serveLeft = (lastScorer === 'player' || lastScorer === null);
+    // CPUサーブの時はCPUを後ろに下げてからトス
+    if (!serveLeft) {
+      cpu.x = W * 0.95;
+    }
+    ball = makeBall(serveLeft);
+    ballPrevX = ball.x;
+  }, 800);
+}
+
+// ======================
+// HUD
+// ======================
+function updateHUD() {
+  document.getElementById('scoreDisplay').textContent = `${playerScore} - ${cpuScore}`;
+  document.getElementById('playerTouch').textContent  = `P: ${playerTouches} touch`;
+  document.getElementById('cpuTouch').textContent     = `CPU: ${cpuTouches} touch`;
+}
+
+// ======================
+// プレイヤー更新
+// ======================
+function updatePlayer() {
+  const p = player;
+  if (keys['ArrowLeft'])       p.vx = -MOVE_SPEED;
+  else if (keys['ArrowRight']) p.vx =  MOVE_SPEED;
+  else                         p.vx *= 0.75;
+
+  if (keys['ArrowUp'] && p.onGround) { p.vy = JUMP_FORCE; p.onGround = false; }
+
+  if (keys['KeyA']) p.armAngle += ARM_ROTATE_SPD;
+  if (keys['KeyS']) p.armAngle -= ARM_ROTATE_SPD;
+
+  charPhys(p, true);
+}
+
+// ======================
+// CPU AI
+// ======================
+function updateCPU() {
+  const c = cpu;
+  c.aiTimer++;
+
+  const mine = ball && ball.x > NET_X;
+
+  if (mine) {
+    const sX = c.x, sY = c.y - 32*SCALE;
+    const distToBall = Math.hypot(ball.x - sX, ball.y - sY);
+
+    if (distToBall < ARM_LENGTH + 20) {
+      // ボールが近い → しっかり腕を振ってヒット
+      c.vx *= 0.4;
+      c.armAngle += ARM_ROTATE_SPD * 2.2;
+    } else if (ball.vy < 0) {
+      // 上昇中 → 少し後ろで待ちつつ落下地点を予測
+      const backX = Math.min(W - 30, ball.x + 40);
+      const dx = backX - c.x;
+      if (Math.abs(dx) > 10) c.vx = Math.sign(dx) * MOVE_SPEED * 1.1;
+      else c.vx *= 0.5;
+      c.armAngle += ARM_ROTATE_SPD * 0.8;
+    } else {
+      // 落下中 → 素早くボールへ
+      const dx = ball.x - c.x;
+      if (Math.abs(dx) > 10) c.vx = Math.sign(dx) * MOVE_SPEED * 1.2;
+      else c.vx *= 0.4;
+      c.armAngle += ARM_ROTATE_SPD * 1.2;
+    }
+
+    // ジャンプ：ボールが高い位置にある時
+    if (c.onGround && ball.y < GROUND - NET_H * 0.5 && distToBall < 120) {
+      c.vy = JUMP_FORCE * 0.95;
+      c.onGround = false;
+    }
+
+  } else {
+    // ホームへ戻る
+    const hx = W * 0.90;
+    const dx = hx - c.x;
+    if (Math.abs(dx) > 15) c.vx = Math.sign(dx) * MOVE_SPEED * 1.0;
+    else c.vx *= 0.5;
+    const standby = Math.PI * 1.25;
+    let diff = standby - c.armAngle;
+    while (diff >  Math.PI) diff -= Math.PI*2;
+    while (diff < -Math.PI) diff += Math.PI*2;
+    c.armAngle += Math.sign(diff) * ARM_ROTATE_SPD * 0.5;
+  }
+
+  charPhys(c, false);
+}
+
+// ======================
+// キャラ物理
+// ======================
+function charPhys(p, isP) {
+  p.x += p.vx;
+  p.vy += GRAVITY; p.y += p.vy;
+  if (p.y >= GROUND) { p.y = GROUND; p.vy = 0; p.onGround = true; }
+  const L = isP ? 5        : NET_X + 5;
+  const R = isP ? NET_X-5  : W - 5;
+  if (p.x < L) { p.x = L; p.vx = 0; }
+  if (p.x > R) { p.x = R; p.vx = 0; }
+}
+
+// ======================
+// ボール物理
+// ======================
+function updateBall() {
+  if (!ball) return;
+
+  // invincibleカウントダウン（1フレームに1回だけ）
+  if (ball.invincible > 0) ball.invincible--;
+
+  ball.vy += GRAVITY * 0.13;  // 重力を弱めてボールが長く浮く
+  ball.x  += ball.vx;
+  ball.y  += ball.vy;
+
+  if (ball.x - ball.radius < 0)  { ball.x = ball.radius;     ball.vx =  Math.abs(ball.vx) * 0.8; }
+  if (ball.x + ball.radius > W)  { ball.x = W - ball.radius; ball.vx = -Math.abs(ball.vx) * 0.8; }
+  if (ball.y < -300) ball.y = -300;
+
+  checkNet();
+
+  if (ball.y + ball.radius > GROUND) {
+    doScore(ball.x < NET_X ? 'cpu' : 'player');
+    return;
+  }
+
+  // コート越えでタッチリセット
+  if (ballPrevX < NET_X && ball.x >= NET_X) { cpuTouches=0; updateHUD(); }
+  if (ballPrevX > NET_X && ball.x <= NET_X) { playerTouches=0; updateHUD(); }
+  ballPrevX = ball.x;
+
+  checkArmHit(player, true);
+  checkArmHit(cpu,    false);
+}
+
+// ======================
+// ネット
+// ======================
+function checkNet() {
+  const nL = NET_X-4, nR = NET_X+4;
+  if (ball.x+ball.radius > nL && ball.x-ball.radius < nR &&
+      ball.y+ball.radius > NET_TOP && ball.y < GROUND) {
+    if (ball.vx > 0 && ball.x < NET_X) { ball.x = nL-ball.radius; ball.vx = -Math.abs(ball.vx)*0.7; ball.vy *= 0.7; }
+    if (ball.vx < 0 && ball.x > NET_X) { ball.x = nR+ball.radius; ball.vx =  Math.abs(ball.vx)*0.7; ball.vy *= 0.7; }
+  }
+}
+
+// ======================
+// 体・腕ヒット
+// ======================
+function checkArmHit(p, isP) {
+  if (!ball) return;
+  if (ball.invincible > 0) return; // カウントダウンはupdateBallで1回だけ行う
+
+  const s = SCALE;
+  const sX = p.x, sY = p.y - 32*s;
+  const tX = sX + Math.cos(p.armAngle)*ARM_LENGTH;
+  const tY = sY + Math.sin(p.armAngle)*ARM_LENGTH;
+
+  const dArm  = seg2pt(ball.x, ball.y, sX, sY, tX, tY);
+  const dHead = Math.hypot(ball.x - p.x, ball.y - (p.y - 44*s));
+
+  if (dArm > BALL_RADIUS + 10 && dHead > BALL_RADIUS + 6*s) return;
+
+  // タッチカウント
+  if (isP) { playerTouches++; if (playerTouches > 3) { doScore('cpu');    return; } }
+  else      { cpuTouches++;   if (cpuTouches   > 3) { doScore('player'); return; } }
+
+  // 打球（必ず上へ）
+  if (isP) {
+    const r = Math.random();
+    if      (r < 0.4) { ball.vx =  4; ball.vy = -5; }
+    else if (r < 0.7) { ball.vx =  3; ball.vy = -7; }
+    else               { ball.vx =  5; ball.vy = -3; }
+  } else {
+    const r = Math.random();
+    if      (r < 0.4) { ball.vx = -4; ball.vy = -5; }
+    else if (r < 0.7) { ball.vx = -3; ball.vy = -7; }
+    else               { ball.vx = -5; ball.vy = -3; }
+  }
+
+  // 押し出し：肩より上に
+  ball.y = Math.min(ball.y, sY - BALL_RADIUS - 2);
+
+  // ★ヒット後20フレームは再ヒット禁止（連続カウント防止）
+  ball.invincible = 20;
+
+  if (isP && ball.x > NET_X) cpuTouches    = 0;
+  if (!isP && ball.x < NET_X) playerTouches = 0;
+
+  updateHUD();
+}
+
+function seg2pt(px,py,ax,ay,bx,by) {
+  const dx=bx-ax, dy=by-ay, l2=dx*dx+dy*dy;
+  if (l2===0) return Math.hypot(px-ax,py-ay);
+  const t = Math.max(0, Math.min(1, ((px-ax)*dx+(py-ay)*dy)/l2));
+  return Math.hypot(px-(ax+t*dx), py-(ay+t*dy));
+}
+
+// ======================
+// 得点
+// ======================
+function doScore(who) {
+  if (!rallyActive) return;
+  rallyActive = false;
+  ball = null;
+  if (who==='player') playerScore++; else cpuScore++;
+  lastScorer = who;
+  updateHUD();
+
+  if (playerScore >= 11 || cpuScore >= 11) { setTimeout(showResult, 600); return; }
+  rallyResetTimer = 90;
+}
+
+function showResult() {
+  const won = playerScore >= 11;
+  document.getElementById('overlayTitle').textContent = won ? 'YOU WIN!' : 'YOU LOSE';
+  document.getElementById('overlayTitle').style.color = won ? '#00e5ff' : '#ff4444';
+  document.getElementById('overlayMsg').textContent   = `PLAYER ${playerScore} - ${cpuScore} CPU`;
+  document.getElementById('retryBtn').textContent     = 'RETRY';
+  document.getElementById('overlay').classList.remove('hidden');
+  gameRunning = false;
+}
+
+// ======================
+// 描画
+// ======================
+function draw() {
+  ctx.clearRect(0,0,W,H);
+
+  // 地面
+  ctx.fillStyle='#1a1a1a'; ctx.fillRect(0,GROUND,W,H-GROUND);
+  ctx.strokeStyle='#333'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(0,GROUND); ctx.lineTo(W,GROUND); ctx.stroke();
+
+  // コート中央線
+  ctx.strokeStyle='#111'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(NET_X,GROUND); ctx.lineTo(NET_X,0); ctx.stroke();
+
+  // ネット
+  ctx.strokeStyle='#888'; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.moveTo(NET_X,GROUND); ctx.lineTo(NET_X,NET_TOP); ctx.stroke();
+  ctx.strokeStyle='#fff'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(NET_X-4,NET_TOP); ctx.lineTo(NET_X+4,NET_TOP); ctx.stroke();
+  ctx.strokeStyle='#555'; ctx.lineWidth=1;
+  for (let y=NET_TOP; y<GROUND; y+=14) {
+    ctx.beginPath(); ctx.moveTo(NET_X-4,y); ctx.lineTo(NET_X+4,y); ctx.stroke();
+  }
+
+  // 棒人間
+  drawFig(player); drawFig(cpu);
+
+  // ボール
+  if (ball) {
+    ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI*2);
+    ctx.fillStyle='#fff'; ctx.fill();
+    ctx.strokeStyle='#aaa'; ctx.lineWidth=1; ctx.stroke();
+  }
+
+  // 得点表示
+  if (!rallyActive && rallyResetTimer > 0) {
+    ctx.fillStyle = lastScorer==='player' ? '#00e5ff' : '#ff4444';
+    ctx.font = `bold ${Math.floor(H*0.07)}px Courier New`;
+    ctx.textAlign = 'center';
+    ctx.fillText(lastScorer==='player' ? 'POINT!' : 'MISS!', W/2, H/2);
+  }
+}
+
+function drawFig(p) {
+  const x=p.x, y=p.y;
+  const s=SCALE;
+  ctx.strokeStyle=p.color; ctx.lineWidth=2; ctx.lineCap='round';
+  // 頭
+  ctx.beginPath(); ctx.arc(x, y-44*s, 6*s, 0, Math.PI*2); ctx.stroke();
+  // 胴体
+  ctx.beginPath(); ctx.moveTo(x, y-38*s); ctx.lineTo(x, y-20*s); ctx.stroke();
+  // 脚
+  ctx.beginPath(); ctx.moveTo(x, y-20*s); ctx.lineTo(x-7*s, y); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x, y-20*s); ctx.lineTo(x+7*s, y); ctx.stroke();
+  // 腕
+  const aY = y - 32*s;
+  const tX = x  + Math.cos(p.armAngle)*ARM_LENGTH;
+  const tY = aY + Math.sin(p.armAngle)*ARM_LENGTH;
+  ctx.lineWidth=2.5;
+  ctx.beginPath(); ctx.moveTo(x, aY); ctx.lineTo(tX, tY); ctx.stroke();
+  ctx.beginPath(); ctx.arc(tX, tY, 3, 0, Math.PI*2); ctx.fillStyle=p.color; ctx.fill();
+}
+
+// ======================
+// ゲームループ
+// ======================
+function loop() {
+  if (!gameRunning) return;
+
+  if (!rallyActive) {
+    rallyResetTimer--;
+    if (rallyResetTimer <= 0) { rallyActive=true; resetAll(); }
+    draw();
+    requestAnimationFrame(loop);
+    return;
+  }
+
+  updatePlayer();
+  updateCPU();
+  updateBall();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// ======================
+// ゲーム開始
+// ======================
+function startGame() {
+  playerScore=0; cpuScore=0; lastScorer=null;
+  gameRunning=true; rallyActive=true; rallyResetTimer=0;
+  document.getElementById('overlay').classList.add('hidden');
+  resetAll();
+  requestAnimationFrame(loop);
+}
+
+document.getElementById('retryBtn').addEventListener('click', startGame);
+</script>
+</body>
+</html>
