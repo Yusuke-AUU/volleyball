@@ -108,7 +108,7 @@ let gameRunning = false;
 function resizeCanvas() {
   const isMobile = window.innerWidth < 600;
   W = window.innerWidth;
-  H = isMobile ? window.innerHeight * 0.62 : window.innerHeight * 0.88;
+  H = isMobile ? window.innerHeight * 0.72 : window.innerHeight * 0.88;
   canvas.width = W; canvas.height = H;
   GROUND  = H - 20;
   NET_X   = W / 2;
@@ -126,9 +126,9 @@ const GRAVITY        = 0.45;
 const JUMP_FORCE     = -14.3;
 const MOVE_SPEED     = 3.2;
 const ARM_ROTATE_SPD = 0.12;
-const ARM_LENGTH     = 36;   // 腕（小さめ）
-const BALL_RADIUS    = 7;    // ボール小さめ
-const SCALE          = 1.23; // キャラ全体のスケール係数
+const ARM_LENGTH     = 36;
+const BALL_RADIUS    = 7;
+const SCALE          = window.innerWidth < 600 ? 0.65 : 1.23; // スマホは小さく
 
 // ======================
 // 入力
